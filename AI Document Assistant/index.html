@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>RAG Document Assistant</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@300;400;500&display=swap" rel="stylesheet"/>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:        #0b0d12;
+    --surface:   #13161f;
+    --surface2:  #1c2030;
+    --border:    #252a3a;
+    --accent:    #5e6ef7;
+    --accent2:   #a78bfa;
+    --green:     #34d399;
+    --red:       #f87171;
+    --text:      #e2e8f0;
+    --muted:     #64748b;
+    --radius:    12px;
+    --font-ui:   'Syne', sans-serif;
+    --font-mono: 'DM Mono', monospace;
+  }
+
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font-ui); overflow: hidden; }
+
+  .shell { display: grid; grid-template-columns: 300px 1fr; height: 100vh; }
+
+  /* ── Sidebar ── */
+  .sidebar {
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex; flex-direction: column;
+    padding: 28px 20px; gap: 24px;
+  }
+
+  .logo { display: flex; align-items: center; gap: 10px; font-size: 1.2rem; font-weight: 800; letter-spacing: -0.03em; }
+  .logo-icon {
+    width: 36px; height: 36px; border-radius: 8px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    display: flex; align-items: center; justify-content: center; font-size: 1rem;
+  }
+
+  .section-label { font-size: 0.65rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+
+  .upload-zone {
+    border: 2px dashed var(--border); border-radius: var(--radius);
+    padding: 24px 16px; text-align: center; cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
+    background: var(--surface2); position: relative;
+  }
+  .upload-zone:hover, .upload-zone.dragging { border-color: var(--accent); background: rgba(94,110,247,0.06); }
+  .upload-zone input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .upload-icon { font-size: 1.8rem; margin-bottom: 8px; display: block; }
+  .upload-zone p { font-size: 0.8rem; color: var(--muted); line-height: 1.5; }
+  .upload-zone strong { color: var(--text); }
+
+  .upload-progress { display: none; flex-direction: column; gap: 8px; }
+  .progress-bar-wrap { background: var(--surface2); border-radius: 99px; height: 6px; overflow: hidden; }
+  .progress-bar {
+    height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent2));
+    border-radius: 99px; width: 0%; transition: width 0.4s ease;
+    animation: shimmer 1.2s infinite;
+  }
+  @keyframes shimmer { 0%,100% { opacity:1; } 50% { opacity:0.6; } }
+  .progress-label { font-size: 0.75rem; color: var(--muted); font-family: var(--font-mono); }
+
+  .status-badge {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 14px; background: var(--surface2);
+    border-radius: var(--radius); border: 1px solid var(--border); font-size: 0.78rem;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex-shrink: 0; transition: background 0.3s; }
+  .dot.ready   { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  .dot.loading { background: var(--accent); animation: pulse 1s infinite; }
+  .dot.error   { background: var(--red); }
+  @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.4; } }
+
+  .file-meta { display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
+  .file-name  { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-chunks { font-size: 0.68rem; color: var(--muted); font-family: var(--font-mono); }
+
+  .model-badge {
+    padding: 8px 12px; background: var(--surface2);
+    border-radius: 8px; border: 1px solid var(--border);
+    font-size: 0.72rem; color: var(--muted); font-family: var(--font-mono);
+  }
+  .model-badge span { color: var(--accent2); font-weight: 500; }
+
+  .sidebar-footer { margin-top: auto; font-size: 0.7rem; color: var(--muted); text-align: center; line-height: 1.7; }
+  .sidebar-footer a { color: var(--accent); text-decoration: none; }
+
+  /* ── Main ── */
+  .main { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+
+  .topbar {
+    padding: 18px 28px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+    background: var(--surface);
+  }
+  .topbar-title { font-size: 1.05rem; font-weight: 700; }
+  .topbar-hint  { font-size: 0.75rem; color: var(--muted); }
+
+  .clear-btn {
+    padding: 6px 14px; border-radius: 8px; border: 1px solid var(--border);
+    background: transparent; color: var(--muted); font-family: var(--font-ui);
+    font-size: 0.75rem; cursor: pointer; transition: all 0.2s;
+  }
+  .clear-btn:hover { border-color: var(--red); color: var(--red); }
+
+  .messages { flex: 1; overflow-y: auto; padding: 28px; display: flex; flex-direction: column; gap: 20px; }
+  .messages::-webkit-scrollbar { width: 4px; }
+  .messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+  .msg { display: flex; gap: 12px; animation: fadeUp 0.3s ease both; }
+  @keyframes fadeUp { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:translateY(0); } }
+  .msg.user { flex-direction: row-reverse; }
+
+  .avatar { width: 34px; height: 34px; border-radius: 8px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 0.95rem; }
+  .avatar.ai   { background: linear-gradient(135deg, var(--accent), var(--accent2)); }
+  .avatar.user { background: var(--surface2); border: 1px solid var(--border); }
+
+  .bubble { max-width: 70%; padding: 14px 18px; border-radius: 12px; line-height: 1.65; font-size: 0.88rem; }
+  .msg.ai   .bubble { background: var(--surface2); border: 1px solid var(--border); border-top-left-radius: 3px; }
+  .msg.user .bubble { background: var(--accent); border-top-right-radius: 3px; }
+
+  .bubble-meta { font-size: 0.65rem; color: var(--muted); margin-top: 6px; font-family: var(--font-mono); }
+  .msg.user .bubble-meta { text-align: right; color: rgba(255,255,255,0.45); }
+
+  .typing-dots { display: flex; gap: 4px; align-items: center; padding: 6px 0; }
+  .typing-dots span { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); opacity: 0.5; animation: bounce 1.2s infinite ease-in-out; }
+  .typing-dots span:nth-child(1) { animation-delay: 0s; }
+  .typing-dots span:nth-child(2) { animation-delay: 0.2s; }
+  .typing-dots span:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes bounce { 0%,80%,100% { transform:translateY(0); opacity:0.5; } 40% { transform:translateY(-6px); opacity:1; } }
+
+  .empty-state {
+    flex: 1; display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    text-align: center; gap: 12px; color: var(--muted); padding: 40px;
+  }
+  .empty-state .big-icon { font-size: 3rem; opacity: 0.35; }
+  .empty-state h2 { font-size: 1.1rem; font-weight: 700; color: var(--text); opacity: 0.55; }
+  .empty-state p  { font-size: 0.82rem; max-width: 340px; line-height: 1.7; }
+
+  .input-bar { padding: 18px 28px; border-top: 1px solid var(--border); background: var(--surface); display: flex; gap: 10px; }
+  .input-wrap {
+    flex: 1; display: flex; align-items: center; gap: 10px;
+    background: var(--surface2); border: 1px solid var(--border);
+    border-radius: 10px; padding: 0 14px; transition: border-color 0.2s;
+  }
+  .input-wrap:focus-within { border-color: var(--accent); }
+  #query { flex: 1; background: none; border: none; outline: none; color: var(--text); font-family: var(--font-ui); font-size: 0.9rem; padding: 14px 0; }
+  #query::placeholder { color: var(--muted); }
+
+  .send-btn {
+    padding: 0 20px; height: 48px; border-radius: 10px; border: none;
+    background: var(--accent); color: #fff; font-family: var(--font-ui);
+    font-weight: 700; font-size: 0.85rem; cursor: pointer;
+    transition: opacity 0.2s, transform 0.15s;
+  }
+  .send-btn:hover  { opacity: 0.88; }
+  .send-btn:active { transform: scale(0.97); }
+  .send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .toast {
+    position: fixed; bottom: 28px; right: 28px; padding: 12px 18px;
+    border-radius: var(--radius); font-size: 0.82rem; font-weight: 600;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.5); z-index: 999;
+    opacity: 0; pointer-events: none; transition: opacity 0.3s;
+  }
+  .toast.show { opacity: 1; pointer-events: auto; }
+  .toast.ok  { background: rgba(52,211,153,0.15); border: 1px solid var(--green); color: var(--green); }
+  .toast.err { background: rgba(248,113,113,0.12); border: 1px solid var(--red);  color: var(--red); }
+
+  @media (max-width: 700px) { .shell { grid-template-columns: 1fr; } .sidebar { display: none; } }
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <!-- ── Sidebar ── -->
+  <aside class="sidebar">
+    <div class="logo">
+      <div class="logo-icon">📄</div>
+      DocRAG
+    </div>
+
+    <div>
+      <div class="section-label">Upload Document</div>
+      <div class="upload-zone" id="uploadZone">
+        <input type="file" id="fileInput" accept=".pdf"/>
+        <span class="upload-icon">📎</span>
+        <p><strong>Drop a PDF here</strong><br/>or click to browse</p>
+      </div>
+      <div class="upload-progress" id="uploadProgress">
+        <div class="progress-label" id="progressLabel">Uploading…</div>
+        <div class="progress-bar-wrap"><div class="progress-bar" id="progressBar"></div></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-label">Status</div>
+      <div class="status-badge">
+        <div class="dot" id="statusDot"></div>
+        <div class="file-meta">
+          <div class="file-name"  id="statusText">No document loaded</div>
+          <div class="file-chunks" id="statusChunks"></div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-label">Model</div>
+      <div class="model-badge">🤖 Ollama · <span>qwen3:8b</span></div>
+    </div>
+
+    <div class="sidebar-footer">
+      Powered by <strong>FastAPI</strong> · <strong>FAISS</strong> · <strong>Ollama</strong><br/>
+      100% free · runs locally · no API key<br/>
+      <a href="/docs" target="_blank">API Docs ↗</a>
+    </div>
+  </aside>
+
+  <!-- ── Chat ── -->
+  <main class="main">
+    <div class="topbar">
+      <div>
+        <div class="topbar-title">Document Assistant</div>
+        <div class="topbar-hint">Ask anything about your uploaded PDF</div>
+      </div>
+      <button class="clear-btn" onclick="clearChat()">Clear chat</button>
+    </div>
+
+    <div class="messages" id="messages">
+      <div class="empty-state" id="emptyState">
+        <div class="big-icon">🔍</div>
+        <h2>No conversation yet</h2>
+        <p>Upload a PDF from the sidebar, then ask any question about it below.</p>
+      </div>
+    </div>
+
+    <div class="input-bar">
+      <div class="input-wrap">
+        <input type="text" id="query" placeholder="Ask a question about your document…"
+               onkeydown="if(event.key==='Enter') sendQuery()"/>
+      </div>
+      <button class="send-btn" id="sendBtn" onclick="sendQuery()">Send ↑</button>
+    </div>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ── Health check ──
+async function checkHealth() {
+  try {
+    const r = await fetch('/health');
+    const d = await r.json();
+    if (d.document_loaded) {
+      setStatus('ready', d.current_file, `${d.total_chunks} chunks indexed`);
+    } else {
+      setStatus('idle', 'No document loaded', '');
+    }
+  } catch {
+    setStatus('error', 'API unreachable', '');
+  }
+}
+
+// ── Upload ──
+const zone    = document.getElementById('uploadZone');
+const input   = document.getElementById('fileInput');
+const progress = document.getElementById('uploadProgress');
+const bar     = document.getElementById('progressBar');
+const label   = document.getElementById('progressLabel');
+
+zone.addEventListener('dragover',  e => { e.preventDefault(); zone.classList.add('dragging'); });
+zone.addEventListener('dragleave', () => zone.classList.remove('dragging'));
+zone.addEventListener('drop', e => {
+  e.preventDefault(); zone.classList.remove('dragging');
+  if (e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]);
+});
+input.addEventListener('change', () => { if (input.files[0]) uploadFile(input.files[0]); });
+
+async function uploadFile(file) {
+  if (!file.name.toLowerCase().endsWith('.pdf')) { toast('Only PDF files are supported.', 'err'); return; }
+
+  zone.style.display = 'none';
+  progress.style.display = 'flex';
+  setStatus('loading', file.name, 'Indexing…');
+
+  let p = 0;
+  const ticker = setInterval(() => {
+    p = Math.min(p + Math.random() * 14, 85);
+    bar.style.width = p + '%';
+    label.textContent = p < 40 ? 'Uploading…' : 'Building FAISS index…';
+  }, 300);
+
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    const r = await fetch('/upload/', { method: 'POST', body: fd });
+    const d = await r.json();
+
+    clearInterval(ticker);
+    bar.style.width = '100%';
+    label.textContent = 'Done ✅';
+
+    setTimeout(() => { progress.style.display = 'none'; zone.style.display = 'block'; input.value = ''; }, 1200);
+
+    if (r.ok) {
+      setStatus('ready', d.filename, `${d.chunks} chunks indexed`);
+      toast(`"${d.filename}" ready!`, 'ok');
+      addMessage('ai', `I've indexed **${d.filename}** into ${d.chunks} chunks. Ask me anything about it!`);
+    } else {
+      setStatus('error', 'Upload failed', '');
+      toast(d.detail || 'Upload failed', 'err');
+    }
+  } catch {
+    clearInterval(ticker);
+    progress.style.display = 'none';
+    zone.style.display = 'block';
+    setStatus('error', 'Upload failed', '');
+    toast('Network error during upload', 'err');
+  }
+}
+
+// ── Ask ──
+async function sendQuery() {
+  const q = document.getElementById('query').value.trim();
+  if (!q) return;
+
+  document.getElementById('query').value = '';
+  document.getElementById('sendBtn').disabled = true;
+  addMessage('user', q);
+  const typingId = addTyping();
+
+  try {
+    const r = await fetch(`/ask/?query=${encodeURIComponent(q)}`);
+    const d = await r.json();
+    removeTyping(typingId);
+    if (r.ok) {
+      addMessage('ai', d.answer, `${d.chunks_used} chunks · ${d.source_file}`);
+    } else {
+      addMessage('ai', `⚠️ ${d.detail || 'Something went wrong.'}`, '');
+    }
+  } catch {
+    removeTyping(typingId);
+    addMessage('ai', '⚠️ Could not reach the API. Is the server running?', '');
+  }
+
+  document.getElementById('sendBtn').disabled = false;
+  document.getElementById('query').focus();
+}
+
+// ── Helpers ──
+function addMessage(role, text, meta = '') {
+  document.getElementById('emptyState')?.remove();
+  const msgs = document.getElementById('messages');
+  const div  = document.createElement('div');
+  div.className = `msg ${role}`;
+  div.innerHTML = `
+    <div class="avatar ${role}">${role === 'ai' ? '🤖' : '🧑'}</div>
+    <div>
+      <div class="bubble">${fmt(text)}</div>
+      ${meta ? `<div class="bubble-meta">${meta}</div>` : ''}
+    </div>`;
+  msgs.appendChild(div);
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+function fmt(t) {
+  return t.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br/>');
+}
+
+let tc = 0;
+function addTyping() {
+  const id   = 'typing-' + (++tc);
+  const msgs = document.getElementById('messages');
+  const div  = document.createElement('div');
+  div.className = 'msg ai'; div.id = id;
+  div.innerHTML = `<div class="avatar ai">🤖</div><div class="bubble"><div class="typing-dots"><span></span><span></span><span></span></div></div>`;
+  msgs.appendChild(div);
+  msgs.scrollTop = msgs.scrollHeight;
+  return id;
+}
+function removeTyping(id) { document.getElementById(id)?.remove(); }
+
+function clearChat() {
+  document.getElementById('messages').innerHTML = `
+    <div class="empty-state" id="emptyState">
+      <div class="big-icon">🔍</div>
+      <h2>No conversation yet</h2>
+      <p>Upload a PDF from the sidebar, then ask any question about it below.</p>
+    </div>`;
+}
+
+function setStatus(state, name, sub) {
+  document.getElementById('statusDot').className = `dot ${state === 'ready' ? 'ready' : state === 'loading' ? 'loading' : state === 'error' ? 'error' : ''}`;
+  document.getElementById('statusText').textContent   = name;
+  document.getElementById('statusChunks').textContent = sub;
+}
+
+function toast(msg, type = 'ok') {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = `toast ${type} show`;
+  setTimeout(() => t.classList.remove('show'), 3500);
+}
+
+checkHealth();
+</script>
+</body>
+</html>
